@@ -79,7 +79,7 @@ Update the `DEFAULT_SERVER_URL` constant in `SocketManager.java`:
 ```java
 // File: app/src/main/java/com/krtx/vybe/MAFIA/online/SocketManager.java
 
-public static final String DEFAULT_SERVER_URL = "http://YOUR_HOSTINGER_DOMAIN_OR_IP:3000";
+public static final String DEFAULT_SERVER_URL = "https://dimgrey-starling-319801.hostingersite.com";
 ```
 
 For local testing on the Android Emulator, default IP is set to `http://10.0.2.2:3000`.

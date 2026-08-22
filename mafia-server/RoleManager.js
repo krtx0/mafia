@@ -5,11 +5,14 @@ class RoleManager {
         const roles = [];
         const mafiaCount = playerCount >= 8 ? 2 : 1;
 
-        for (let i = 0; i < mafiaCount; i++) {
-            roles.push('Mafia');
+        roles.push('Mafia');
+
+        if (playerCount >= 3) {
+            roles.push('Doctor');
         }
-        roles.push('Doctor');
-        roles.push('Detective');
+        if (playerCount >= 4) {
+            roles.push('Detective');
+        }
 
         const remaining = playerCount - roles.length;
         for (let i = 0; i < remaining; i++) {

@@ -38,7 +38,7 @@ io.on('connection', (socket) => {
     socket.on('createLobby', (data) => {
         try {
             const nickname = data.nickname || 'Host';
-            const maxPlayers = data.maxPlayers || 8;
+            const maxPlayers = (data && data.maxPlayers) ? parseInt(data.maxPlayers) : 3;
             const isPrivate = data.isPrivate || false;
 
             const room = lobbyManager.createRoom(socket.id, nickname, maxPlayers, isPrivate);
@@ -80,10 +80,13 @@ io.on('connection', (socket) => {
     socket.on('leaveLobby', (data) => {
         const roomId = data.roomId ? data.roomId.toUpperCase() : '';
         socket.leave(roomId);
-        const room = lobbyManager.leaveRoom(roomId, socket.id);
+        const res = lobbyManager.leaveRoom(roomId, socket.id);
 
-        if (room) {
-            io.to(roomId).emit('playerLeft', room);
+        if (res && res.isHostLeft) {
+            io.to(roomId).emit('hostClosedLobby', { reason: 'Host has closed the lobby.' });
+            io.emit('publicRoomsUpdated', lobbyManager.getPublicRooms());
+        } else if (res && res.room) {
+            io.to(roomId).emit('playerLeft', res.room);
             io.emit('publicRoomsUpdated', lobbyManager.getPublicRooms());
         }
     });
@@ -133,12 +136,12 @@ io.on('connection', (socket) => {
         const roomId = data.roomId ? data.roomId.toUpperCase() : '';
         const room = lobbyManager.getRoom(roomId);
 
-        if (room && room.hostSocketId === socket.id && room.players.length >= 4) {
+        if (room && room.hostSocketId === socket.id && room.players.length >= 1) {
             gameManager.initGame(room);
             io.emit('publicRoomsUpdated', lobbyManager.getPublicRooms());
             console.log(`Game started in room ${roomId}`);
         } else {
-            socket.emit('error', 'Cannot start game. Minimum 4 players required.');
+            socket.emit('error', 'Cannot start game. No players in room.');
         }
     });
 
@@ -170,14 +173,18 @@ io.on('connection', (socket) => {
     // Reconnection
     socket.on('rejoinGame', (data) => {
         if (data && data.roomId) {
-            socket.join(data.roomId);
-            gameManager.handleRejoin(data.roomId, socket.id, data.nickname);
+            const rejoinedLobby = lobbyManager.handleRejoin(data.roomId, socket.id, data.nickname, socket, io);
+            if (!rejoinedLobby) {
+                socket.join(data.roomId);
+                gameManager.handleRejoin(data.roomId, socket.id, data.nickname);
+            }
         }
     });
 
     // Disconnect Handling
     socket.on('disconnect', () => {
         console.log(`Client disconnected: ${socket.id}`);
+        lobbyManager.handleDisconnect(socket.id, io);
     });
 });
 
