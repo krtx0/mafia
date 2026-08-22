@@ -131,19 +131,28 @@ io.on('connection', (socket) => {
         socket.emit('publicRoomsList', lobbyManager.getPublicRooms());
     });
 
-    // Start Game
-    socket.on('startGame', (data) => {
+    // Start Game & Next Round
+    const handleStartGame = (data) => {
         const roomId = data.roomId ? data.roomId.toUpperCase() : '';
         const room = lobbyManager.getRoom(roomId);
 
         if (room && room.hostSocketId === socket.id && room.players.length >= 1) {
+            // Reset player states for new game/round
+            room.players.forEach(p => {
+                p.isAlive = true;
+                p.isReady = true;
+                p.role = null;
+            });
             gameManager.initGame(room);
             io.emit('publicRoomsUpdated', lobbyManager.getPublicRooms());
-            console.log(`Game started in room ${roomId}`);
+            console.log(`Game / Next Round started in room ${roomId}`);
         } else {
             socket.emit('error', 'Cannot start game. No players in room.');
         }
-    });
+    };
+
+    socket.on('startGame', handleStartGame);
+    socket.on('startNextRound', handleStartGame);
 
     // Gameplay Confirmation & Turns
     socket.on('roleConfirmed', (data) => {

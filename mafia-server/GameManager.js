@@ -80,8 +80,8 @@ class GameManager {
 
         this.io.to(game.roomId).emit('mafiaTurn', { validTargets });
 
-        // Timer for Mafia action (25 seconds)
-        this.timerManager.startPhaseTimer(game.roomId, 25, () => {
+        // Timer for Mafia action (30 seconds)
+        this.timerManager.startPhaseTimer(game.roomId, 30, () => {
             this.resolveMafiaTurn(game);
         });
     }
@@ -135,7 +135,7 @@ class GameManager {
                 this.startDetectiveTurn(game);
             });
         } else {
-            this.timerManager.startPhaseTimer(game.roomId, 20, () => {
+            this.timerManager.startPhaseTimer(game.roomId, 30, () => {
                 this.startDetectiveTurn(game);
             });
         }
@@ -165,7 +165,7 @@ class GameManager {
                 this.startDayPhase(game);
             });
         } else {
-            this.timerManager.startPhaseTimer(game.roomId, 20, () => {
+            this.timerManager.startPhaseTimer(game.roomId, 30, () => {
                 this.startDayPhase(game);
             });
         }
@@ -242,7 +242,7 @@ class GameManager {
 
         this.io.to(game.roomId).emit('votingStarted', { validTargets: alivePlayers });
 
-        this.timerManager.startPhaseTimer(game.roomId, 35, () => {
+        this.timerManager.startPhaseTimer(game.roomId, 30, () => {
             this.resolveVotingPhase(game);
         });
     }
