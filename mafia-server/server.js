@@ -1,0 +1,189 @@
+const express = require('express');
+const http = require('http');
+const { Server } = require('socket.io');
+const cors = require('cors');
+
+const LobbyManager = require('./LobbyManager');
+const GameManager = require('./GameManager');
+const TimerManager = require('./TimerManager');
+
+const app = express();
+app.use(cors());
+
+const server = http.createServer(app);
+const io = new Server(server, {
+    cors: {
+        origin: '*',
+        methods: ['GET', 'POST']
+    }
+});
+
+const lobbyManager = new LobbyManager();
+const timerManager = new TimerManager(io);
+const gameManager = new GameManager(io, timerManager);
+
+// Health check endpoint for Hostinger deployment monitoring
+app.get('/', (req, res) => {
+    res.send({ status: 'Vybe Mafia Server Running', time: new Date() });
+});
+
+app.get('/rooms', (req, res) => {
+    res.send(lobbyManager.getPublicRooms());
+});
+
+io.on('connection', (socket) => {
+    console.log(`Client connected: ${socket.id}`);
+
+    // Create Lobby
+    socket.on('createLobby', (data) => {
+        try {
+            const nickname = data.nickname || 'Host';
+            const maxPlayers = data.maxPlayers || 8;
+            const isPrivate = data.isPrivate || false;
+
+            const room = lobbyManager.createRoom(socket.id, nickname, maxPlayers, isPrivate);
+            socket.join(room.roomId);
+
+            socket.emit('lobbyCreated', room);
+            io.emit('publicRoomsUpdated', lobbyManager.getPublicRooms());
+            console.log(`Lobby ${room.roomId} created by ${nickname}`);
+        } catch (err) {
+            console.error('Error creating lobby:', err);
+            socket.emit('error', 'Failed to create lobby');
+        }
+    });
+
+    // Join Lobby
+    socket.on('joinLobby', (data) => {
+        try {
+            const roomId = data.roomId ? data.roomId.toUpperCase() : '';
+            const nickname = data.nickname || 'Player';
+
+            const result = lobbyManager.joinRoom(roomId, socket.id, nickname);
+            if (result.error) {
+                socket.emit(result.error);
+                return;
+            }
+
+            socket.join(roomId);
+            socket.emit('lobbyJoined', result.room);
+            io.to(roomId).emit('playerJoined', result.room);
+            io.emit('publicRoomsUpdated', lobbyManager.getPublicRooms());
+            console.log(`${nickname} joined lobby ${roomId}`);
+        } catch (err) {
+            console.error('Error joining lobby:', err);
+            socket.emit('error', 'Failed to join lobby');
+        }
+    });
+
+    // Leave Lobby
+    socket.on('leaveLobby', (data) => {
+        const roomId = data.roomId ? data.roomId.toUpperCase() : '';
+        socket.leave(roomId);
+        const room = lobbyManager.leaveRoom(roomId, socket.id);
+
+        if (room) {
+            io.to(roomId).emit('playerLeft', room);
+            io.emit('publicRoomsUpdated', lobbyManager.getPublicRooms());
+        }
+    });
+
+    // Kick Player
+    socket.on('kickPlayer', (data) => {
+        const { roomId, targetSocketId } = data;
+        const kicked = lobbyManager.kickPlayer(roomId, socket.id, targetSocketId);
+
+        if (kicked) {
+            io.to(targetSocketId).emit('kicked');
+            const room = lobbyManager.getRoom(roomId);
+            if (room) {
+                io.to(roomId).emit('lobbyUpdated', room);
+            }
+        }
+    });
+
+    // Toggle Ready
+    socket.on('toggleReady', (data) => {
+        const { roomId } = data;
+        lobbyManager.toggleReady(roomId, socket.id);
+        const room = lobbyManager.getRoom(roomId);
+        if (room) {
+            io.to(roomId).emit('lobbyUpdated', room);
+        }
+    });
+
+    // Toggle Lock / Privacy
+    socket.on('toggleLock', (data) => {
+        const { roomId } = data;
+        lobbyManager.toggleLock(roomId, socket.id);
+        const room = lobbyManager.getRoom(roomId);
+        if (room) {
+            io.to(roomId).emit('lobbyUpdated', room);
+            io.emit('publicRoomsUpdated', lobbyManager.getPublicRooms());
+        }
+    });
+
+    // Fetch Public Rooms
+    socket.on('fetchPublicRooms', () => {
+        socket.emit('publicRoomsList', lobbyManager.getPublicRooms());
+    });
+
+    // Start Game
+    socket.on('startGame', (data) => {
+        const roomId = data.roomId ? data.roomId.toUpperCase() : '';
+        const room = lobbyManager.getRoom(roomId);
+
+        if (room && room.hostSocketId === socket.id && room.players.length >= 4) {
+            gameManager.initGame(room);
+            io.emit('publicRoomsUpdated', lobbyManager.getPublicRooms());
+            console.log(`Game started in room ${roomId}`);
+        } else {
+            socket.emit('error', 'Cannot start game. Minimum 4 players required.');
+        }
+    });
+
+    // Gameplay Confirmation & Turns
+    socket.on('roleConfirmed', (data) => {
+        gameManager.confirmRole(data.roomId, socket.id);
+    });
+
+    socket.on('mafiaVote', (data) => {
+        gameManager.handleMafiaVote(data.roomId, socket.id, data.target);
+    });
+
+    socket.on('doctorChoice', (data) => {
+        gameManager.handleDoctorChoice(data.roomId, socket.id, data.target);
+    });
+
+    socket.on('detectiveChoice', (data) => {
+        gameManager.handleDetectiveChoice(data.roomId, socket.id, data.target);
+    });
+
+    socket.on('votePlayer', (data) => {
+        gameManager.handleDayVote(data.roomId, socket.id, data.target);
+    });
+
+    socket.on('skipVote', (data) => {
+        gameManager.handleDayVote(data.roomId, socket.id, 'SKIP');
+    });
+
+    // Reconnection
+    socket.on('rejoinGame', (data) => {
+        if (data && data.roomId) {
+            socket.join(data.roomId);
+            gameManager.handleRejoin(data.roomId, socket.id, data.nickname);
+        }
+    });
+
+    // Disconnect Handling
+    socket.on('disconnect', () => {
+        console.log(`Client disconnected: ${socket.id}`);
+    });
+});
+
+const PORT = process.env.PORT || 3000;
+server.listen(PORT, () => {
+    console.log(`=================================`);
+    console.log(`Vybe Mafia Server running on port ${PORT}`);
+    console.log(`=================================`);
+});
