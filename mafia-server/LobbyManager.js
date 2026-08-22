@@ -6,7 +6,7 @@ class LobbyManager {
         this.disconnectTimers = new Map(); // socketId -> Timeout object
     }
 
-    createRoom(socketId, nickname, maxPlayers = 3, isPrivate = false) {
+    createRoom(socketId, nickname, maxPlayers = 3, isPrivate = false, audioMode = 'all') {
         let code;
         do {
             code = generateRoomCode(6);
@@ -17,6 +17,7 @@ class LobbyManager {
             hostSocketId: socketId,
             maxPlayers: Math.max(1, Math.min(12, maxPlayers)),
             isPrivate: !!isPrivate,
+            audioMode: audioMode || 'all',
             isLocked: false,
             status: 'LOBBY', // LOBBY, ROLE_REVEAL, IN_GAME, GAME_OVER
             players: [

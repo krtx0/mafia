@@ -41,7 +41,7 @@ io.on('connection', (socket) => {
             const maxPlayers = (data && data.maxPlayers) ? parseInt(data.maxPlayers) : 3;
             const isPrivate = data.isPrivate || false;
 
-            const room = lobbyManager.createRoom(socket.id, nickname, maxPlayers, isPrivate);
+            const room = lobbyManager.createRoom(socket.id, nickname, maxPlayers, isPrivate, data.audioMode);
             socket.join(room.roomId);
 
             socket.emit('lobbyCreated', room);

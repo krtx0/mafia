@@ -3,17 +3,23 @@ const { shuffleArray } = require('./utils');
 class RoleManager {
     static generateRoles(playerCount) {
         const roles = [];
+
+        if (playerCount === 1) {
+            return ['Mafia'];
+        }
+        if (playerCount === 2) {
+            return ['Mafia', 'Doctor'];
+        }
+
+        // Compulsory roles for 3+ players: Mafia, Doctor, Detective
         const mafiaCount = playerCount >= 8 ? 2 : 1;
-
-        roles.push('Mafia');
-
-        if (playerCount >= 3) {
-            roles.push('Doctor');
+        for (let i = 0; i < mafiaCount; i++) {
+            roles.push('Mafia');
         }
-        if (playerCount >= 4) {
-            roles.push('Detective');
-        }
+        roles.push('Doctor');
+        roles.push('Detective');
 
+        // Remaining slots get Villager
         const remaining = playerCount - roles.length;
         for (let i = 0; i < remaining; i++) {
             roles.push('Villager');
