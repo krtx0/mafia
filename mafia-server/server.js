@@ -126,6 +126,17 @@ io.on('connection', (socket) => {
         }
     });
 
+    // Set Audio Speaker Device
+    socket.on('setAudioSpeaker', (data) => {
+        if (data && data.roomId && data.speakerNickname) {
+            lobbyManager.setAudioSpeaker(data.roomId, socket.id, data.speakerNickname);
+            const room = lobbyManager.getRoom(data.roomId);
+            if (room) {
+                io.to(room.roomId).emit('lobbyUpdated', room);
+            }
+        }
+    });
+
     // Fetch Public Rooms
     socket.on('fetchPublicRooms', () => {
         socket.emit('publicRoomsList', lobbyManager.getPublicRooms());

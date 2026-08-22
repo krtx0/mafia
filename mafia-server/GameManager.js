@@ -94,8 +94,10 @@ class GameManager {
 
         const livingMafia = game.players.filter(p => p.isAlive && p.role === 'Mafia');
         if (game.mafiaVotes.size >= livingMafia.length) {
-            this.timerManager.clearTimer(roomId);
-            this.resolveMafiaTurn(game);
+            // Smooth 3-second grace transition delay
+            this.timerManager.startPhaseTimer(game.roomId, 3, () => {
+                this.resolveMafiaTurn(game);
+            });
         }
     }
 
@@ -146,8 +148,10 @@ class GameManager {
         if (!game || game.phase !== 'DOCTOR_TURN') return;
 
         game.doctorChoice = targetNickname;
-        this.timerManager.clearTimer(roomId);
-        this.startDetectiveTurn(game);
+        // Smooth 3-second grace transition delay
+        this.timerManager.startPhaseTimer(game.roomId, 3, () => {
+            this.startDetectiveTurn(game);
+        });
     }
 
     startDetectiveTurn(game) {
@@ -186,8 +190,8 @@ class GameManager {
             result: resultStr
         });
 
-        // Small delay to allow Detective to read result card before Day phase
-        this.timerManager.startPhaseTimer(game.roomId, 5, () => {
+        // 6-second delay to allow Detective to read result card before Day phase
+        this.timerManager.startPhaseTimer(game.roomId, 6, () => {
             this.startDayPhase(game);
         });
     }

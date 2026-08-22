@@ -18,6 +18,7 @@ class LobbyManager {
             maxPlayers: Math.max(1, Math.min(12, maxPlayers)),
             isPrivate: !!isPrivate,
             audioMode: audioMode || 'all',
+            audioSpeakerNickname: nickname,
             isLocked: false,
             status: 'LOBBY', // LOBBY, ROLE_REVEAL, IN_GAME, GAME_OVER
             players: [
@@ -204,6 +205,14 @@ class LobbyManager {
 
         room.isPrivate = !room.isPrivate;
         return room.isPrivate;
+    }
+
+    setAudioSpeaker(roomId, hostSocketId, speakerNickname) {
+        const room = this.getRoom(roomId);
+        if (!room || room.hostSocketId !== hostSocketId) return false;
+
+        room.audioSpeakerNickname = speakerNickname;
+        return true;
     }
 
     toggleReady(roomId, socketId) {
