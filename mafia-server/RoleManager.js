@@ -11,7 +11,7 @@ class RoleManager {
             return ['Mafia', 'Doctor'];
         }
 
-        // Compulsory roles for 3+ players: Mafia, Doctor, Detective
+        // Compulsory roles for 3+ players: 1 Mafia (2 if 8+), 1 Doctor, 1 Detective
         const mafiaCount = playerCount >= 8 ? 2 : 1;
         for (let i = 0; i < mafiaCount; i++) {
             roles.push('Mafia');
@@ -58,9 +58,7 @@ class RoleManager {
         }
 
         players.forEach((player, index) => {
-            if (player.role) {
-                player.previousRole = player.role;
-            }
+            player.previousRole = player.role || player.previousRole;
             player.role = bestRoles[index];
             player.isAlive = true;
             roleAssignments.set(player.socketId, bestRoles[index]);

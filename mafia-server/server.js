@@ -3,12 +3,32 @@ const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
 
+let rateLimit;
+try {
+    rateLimit = require('express-rate-limit');
+} catch (e) {
+    rateLimit = null;
+}
+
 const LobbyManager = require('./LobbyManager');
 const GameManager = require('./GameManager');
 const TimerManager = require('./TimerManager');
+const SessionStore = require('./SessionStore');
 
 const app = express();
 app.use(cors());
+
+// Rate Limiting for Express HTTP Routes
+if (rateLimit) {
+    const apiLimiter = rateLimit({
+        windowMs: 15 * 60 * 1000, // 15 minutes
+        max: 300, // limit each IP to 300 requests per windowMs
+        standardHeaders: true,
+        legacyHeaders: false,
+        message: { status: 429, error: 'Too many requests, please try again later.' }
+    });
+    app.use(apiLimiter);
+}
 
 const server = http.createServer(app);
 const io = new Server(server, {
@@ -18,11 +38,56 @@ const io = new Server(server, {
     }
 });
 
+// WebSockets Horizontal Scaling Support (Optional Redis Adapter)
+if (process.env.REDIS_URL) {
+    try {
+        const { createAdapter } = require('@socket.io/redis-adapter');
+        const { createClient } = require('redis');
+        const pubClient = createClient({ url: process.env.REDIS_URL });
+        const subClient = pubClient.duplicate();
+        Promise.all([pubClient.connect(), subClient.connect()]).then(() => {
+            io.adapter(createAdapter(pubClient, subClient));
+            console.log('Socket.IO Redis Adapter connected for horizontal scaling.');
+        }).catch(err => {
+            console.warn('Socket.IO Redis Adapter initialization failed:', err.message);
+        });
+    } catch (err) {
+        console.warn('Redis adapter modules not available:', err.message);
+    }
+}
+
 const lobbyManager = new LobbyManager();
 const timerManager = new TimerManager(io);
 const gameManager = new GameManager(io, timerManager);
+const sessionStore = new SessionStore();
 
-// Health check endpoint for Hostinger deployment monitoring
+// Wire up LobbyManager dependencies for clean room teardown
+lobbyManager.setDependencies(timerManager, gameManager);
+
+// Input Sanitization Helper
+function sanitizeInput(str, maxLen = 20) {
+    if (typeof str !== 'string') return '';
+    return str.replace(/<[^>]*>?/gm, '').trim().substring(0, maxLen);
+}
+
+// Socket Rate Limiting Helper (max 10 events / sec per socket)
+const socketRateMap = new Map(); // socket.id -> { count, lastReset }
+function checkSocketRateLimit(socketId) {
+    const now = Date.now();
+    let entry = socketRateMap.get(socketId);
+    if (!entry || now - entry.lastReset > 1000) {
+        entry = { count: 1, lastReset: now };
+        socketRateMap.set(socketId, entry);
+        return true;
+    }
+    entry.count++;
+    if (entry.count > 10) {
+        return false;
+    }
+    return true;
+}
+
+// Health check endpoint
 app.get('/', (req, res) => {
     res.send({ status: 'Vybe Mafia Server Running', time: new Date() });
 });
@@ -34,14 +99,22 @@ app.get('/rooms', (req, res) => {
 io.on('connection', (socket) => {
     console.log(`Client connected: ${socket.id}`);
 
+    // Middleware check for rate-limiting socket events
+    socket.use((event, next) => {
+        if (!checkSocketRateLimit(socket.id)) {
+            return next(new Error('Rate limit exceeded. Please slow down.'));
+        }
+        next();
+    });
+
     // Create Lobby
     socket.on('createLobby', (data) => {
         try {
-            const nickname = data.nickname || 'Host';
+            const nickname = sanitizeInput(data && data.nickname, 15) || 'Host';
             const maxPlayers = (data && data.maxPlayers) ? parseInt(data.maxPlayers) : 3;
-            const isPrivate = data.isPrivate || false;
+            const isPrivate = !!(data && data.isPrivate);
 
-            const room = lobbyManager.createRoom(socket.id, nickname, maxPlayers, isPrivate, data.audioMode);
+            const room = lobbyManager.createRoom(socket.id, nickname, maxPlayers, isPrivate, data ? data.audioMode : 'all');
             socket.join(room.roomId);
 
             socket.emit('lobbyCreated', room);
@@ -56,8 +129,8 @@ io.on('connection', (socket) => {
     // Join Lobby
     socket.on('joinLobby', (data) => {
         try {
-            const roomId = data.roomId ? data.roomId.toUpperCase() : '';
-            const nickname = data.nickname || 'Player';
+            const roomId = sanitizeInput(data && data.roomId, 10).toUpperCase();
+            const nickname = sanitizeInput(data && data.nickname, 15) || 'Player';
 
             const result = lobbyManager.joinRoom(roomId, socket.id, nickname);
             if (result.error) {
@@ -78,7 +151,7 @@ io.on('connection', (socket) => {
 
     // Leave Lobby
     socket.on('leaveLobby', (data) => {
-        const roomId = data.roomId ? data.roomId.toUpperCase() : '';
+        const roomId = sanitizeInput(data && data.roomId, 10).toUpperCase();
         socket.leave(roomId);
         const res = lobbyManager.leaveRoom(roomId, socket.id);
 
@@ -93,11 +166,12 @@ io.on('connection', (socket) => {
 
     // Kick Player
     socket.on('kickPlayer', (data) => {
-        const { roomId, targetSocketId } = data;
-        const kicked = lobbyManager.kickPlayer(roomId, socket.id, targetSocketId);
+        if (!data || !data.roomId || !data.targetSocketId) return;
+        const roomId = sanitizeInput(data.roomId, 10).toUpperCase();
+        const kicked = lobbyManager.kickPlayer(roomId, socket.id, data.targetSocketId);
 
         if (kicked) {
-            io.to(targetSocketId).emit('kicked');
+            io.to(data.targetSocketId).emit('kicked');
             const room = lobbyManager.getRoom(roomId);
             if (room) {
                 io.to(roomId).emit('lobbyUpdated', room);
@@ -107,7 +181,8 @@ io.on('connection', (socket) => {
 
     // Toggle Ready
     socket.on('toggleReady', (data) => {
-        const { roomId } = data;
+        if (!data || !data.roomId) return;
+        const roomId = sanitizeInput(data.roomId, 10).toUpperCase();
         lobbyManager.toggleReady(roomId, socket.id);
         const room = lobbyManager.getRoom(roomId);
         if (room) {
@@ -117,7 +192,8 @@ io.on('connection', (socket) => {
 
     // Toggle Lock / Privacy
     socket.on('toggleLock', (data) => {
-        const { roomId } = data;
+        if (!data || !data.roomId) return;
+        const roomId = sanitizeInput(data.roomId, 10).toUpperCase();
         lobbyManager.toggleLock(roomId, socket.id);
         const room = lobbyManager.getRoom(roomId);
         if (room) {
@@ -129,8 +205,10 @@ io.on('connection', (socket) => {
     // Set Audio Speaker Device
     socket.on('setAudioSpeaker', (data) => {
         if (data && data.roomId && data.speakerNickname) {
-            lobbyManager.setAudioSpeaker(data.roomId, socket.id, data.speakerNickname);
-            const room = lobbyManager.getRoom(data.roomId);
+            const roomId = sanitizeInput(data.roomId, 10).toUpperCase();
+            const speaker = sanitizeInput(data.speakerNickname, 15);
+            lobbyManager.setAudioSpeaker(roomId, socket.id, speaker);
+            const room = lobbyManager.getRoom(roomId);
             if (room) {
                 io.to(room.roomId).emit('lobbyUpdated', room);
             }
@@ -144,7 +222,8 @@ io.on('connection', (socket) => {
 
     // Start Game & Next Round
     const handleStartGame = (data) => {
-        const roomId = data.roomId ? data.roomId.toUpperCase() : '';
+        if (!data || !data.roomId) return;
+        const roomId = sanitizeInput(data.roomId, 10).toUpperCase();
         const room = lobbyManager.getRoom(roomId);
 
         if (room && room.hostSocketId === socket.id) {
@@ -156,7 +235,6 @@ io.on('connection', (socket) => {
             }
 
             if (room.players.length >= 1) {
-                // Reset player states for new game/round
                 room.players.forEach(p => {
                     p.isAlive = true;
                     p.isReady = true;
@@ -175,50 +253,72 @@ io.on('connection', (socket) => {
 
     // Gameplay Confirmation & Turns
     socket.on('roleConfirmed', (data) => {
-        gameManager.confirmRole(data.roomId, socket.id);
+        if (!data || !data.roomId) return;
+        const roomId = sanitizeInput(data.roomId, 10).toUpperCase();
+        gameManager.confirmRole(roomId, socket.id);
     });
 
     socket.on('mafiaVote', (data) => {
-        gameManager.handleMafiaVote(data.roomId, socket.id, data.target);
+        if (!data || !data.roomId || !data.target) return;
+        const roomId = sanitizeInput(data.roomId, 10).toUpperCase();
+        const target = sanitizeInput(data.target, 15);
+        gameManager.handleMafiaVote(roomId, socket.id, target);
     });
 
     socket.on('doctorChoice', (data) => {
-        gameManager.handleDoctorChoice(data.roomId, socket.id, data.target);
+        if (!data || !data.roomId || !data.target) return;
+        const roomId = sanitizeInput(data.roomId, 10).toUpperCase();
+        const target = sanitizeInput(data.target, 15);
+        gameManager.handleDoctorChoice(roomId, socket.id, target);
     });
 
     socket.on('detectiveChoice', (data) => {
-        gameManager.handleDetectiveChoice(data.roomId, socket.id, data.target);
+        if (!data || !data.roomId || !data.target) return;
+        const roomId = sanitizeInput(data.roomId, 10).toUpperCase();
+        const target = sanitizeInput(data.target, 15);
+        gameManager.handleDetectiveChoice(roomId, socket.id, target);
     });
 
     socket.on('votePlayer', (data) => {
-        gameManager.handleDayVote(data.roomId, socket.id, data.target);
+        if (!data || !data.roomId || !data.target) return;
+        const roomId = sanitizeInput(data.roomId, 10).toUpperCase();
+        const target = sanitizeInput(data.target, 15);
+        gameManager.handleDayVote(roomId, socket.id, target);
     });
 
     socket.on('skipVote', (data) => {
-        gameManager.handleDayVote(data.roomId, socket.id, 'SKIP');
+        if (!data || !data.roomId) return;
+        const roomId = sanitizeInput(data.roomId, 10).toUpperCase();
+        gameManager.handleDayVote(roomId, socket.id, 'SKIP');
     });
 
-    // Reconnection
+    // Fix In-Game Socket Reconnection Lockout: Call both lobbyManager and gameManager handleRejoin
     socket.on('rejoinGame', (data) => {
         if (data && data.roomId) {
-            const rejoinedLobby = lobbyManager.handleRejoin(data.roomId, socket.id, data.nickname, socket, io);
-            if (!rejoinedLobby) {
-                socket.join(data.roomId);
-                gameManager.handleRejoin(data.roomId, socket.id, data.nickname);
-            }
+            const roomId = sanitizeInput(data.roomId, 10).toUpperCase();
+            const nickname = sanitizeInput(data.nickname, 15) || 'Player';
+            
+            lobbyManager.handleRejoin(roomId, socket.id, nickname, socket, io);
+            gameManager.handleRejoin(roomId, socket.id, nickname);
         }
     });
 
     // Disconnect Handling
     socket.on('disconnect', () => {
         console.log(`Client disconnected: ${socket.id}`);
+        socketRateMap.delete(socket.id);
         lobbyManager.handleDisconnect(socket.id, io);
     });
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => {
+server.listen(PORT, async () => {
     console.log(`=================================`);
     console.log(`Vybe Mafia Server running on port ${PORT}`);
     console.log(`=================================`);
+
+    // Initialize session store if Redis URL configured
+    if (process.env.REDIS_URL) {
+        await sessionStore.initRedis(process.env.REDIS_URL);
+    }
 });

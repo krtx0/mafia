@@ -4,6 +4,13 @@ class LobbyManager {
     constructor() {
         this.rooms = new Map(); // roomId -> Room object
         this.disconnectTimers = new Map(); // socketId -> Timeout object
+        this.timerManager = null;
+        this.gameManager = null;
+    }
+
+    setDependencies(timerManager, gameManager) {
+        this.timerManager = timerManager;
+        this.gameManager = gameManager;
     }
 
     createRoom(socketId, nickname, maxPlayers = 3, isPrivate = false, audioMode = 'all') {
@@ -93,7 +100,8 @@ class LobbyManager {
     }
 
     destroyRoom(roomId) {
-        const room = this.getRoom(roomId);
+        const upperRoomId = roomId ? roomId.toUpperCase() : '';
+        const room = this.getRoom(upperRoomId);
         if (room) {
             room.players.forEach(p => {
                 if (this.disconnectTimers.has(p.socketId)) {
@@ -101,7 +109,16 @@ class LobbyManager {
                     this.disconnectTimers.delete(p.socketId);
                 }
             });
-            this.rooms.delete(roomId.toUpperCase());
+
+            // Clean up timers & active game state to prevent memory leaks
+            if (this.timerManager) {
+                this.timerManager.clearTimer(upperRoomId);
+            }
+            if (this.gameManager) {
+                this.gameManager.removeGame(upperRoomId);
+            }
+
+            this.rooms.delete(upperRoomId);
         }
     }
 
