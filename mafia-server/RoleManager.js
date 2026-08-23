@@ -25,17 +25,43 @@ class RoleManager {
             roles.push('Villager');
         }
 
-        return shuffleArray(roles);
+        return roles;
     }
 
     static assignRolesToPlayers(players) {
-        const roles = this.generateRoles(players.length);
+        const baseRoles = this.generateRoles(players.length);
         const roleAssignments = new Map();
 
+        // Attempt shuffles to prevent any player from receiving their consecutive previous role
+        let bestRoles = shuffleArray([...baseRoles]);
+        let minConflicts = Infinity;
+
+        for (let attempt = 0; attempt < 50; attempt++) {
+            const candidateRoles = shuffleArray([...baseRoles]);
+            let conflicts = 0;
+
+            for (let i = 0; i < players.length; i++) {
+                if (players[i].previousRole && players[i].previousRole === candidateRoles[i]) {
+                    conflicts++;
+                }
+            }
+
+            if (conflicts === 0) {
+                bestRoles = candidateRoles;
+                break;
+            }
+
+            if (conflicts < minConflicts) {
+                minConflicts = conflicts;
+                bestRoles = candidateRoles;
+            }
+        }
+
         players.forEach((player, index) => {
-            player.role = roles[index];
+            player.previousRole = player.role || player.previousRole;
+            player.role = bestRoles[index];
             player.isAlive = true;
-            roleAssignments.set(player.socketId, roles[index]);
+            roleAssignments.set(player.socketId, bestRoles[index]);
         });
 
         return roleAssignments;

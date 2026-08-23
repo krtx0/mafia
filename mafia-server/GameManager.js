@@ -50,7 +50,13 @@ class GameManager {
 
         game.confirmedRoles.add(socketId);
 
-        if (game.confirmedRoles.size >= game.players.length) {
+        const activeSockets = game.players.filter(p => !p.isDisconnected).map(p => p.socketId);
+        let confirmedCount = 0;
+        activeSockets.forEach(sId => {
+            if (game.confirmedRoles.has(sId)) confirmedCount++;
+        });
+
+        if (confirmedCount >= activeSockets.length && activeSockets.length > 0) {
             this.startNightPhase(game);
         }
     }
@@ -312,14 +318,16 @@ class GameManager {
     checkWinConditions(game) {
         const alivePlayers = game.players.filter(p => p.isAlive);
         const aliveMafia = alivePlayers.filter(p => p.role === 'Mafia');
+        const mafiaPlayers = game.players.filter(p => p.role === 'Mafia').map(p => p.nickname);
+        const allRoles = game.players.map(p => ({ nickname: p.nickname, role: p.role, isAlive: p.isAlive }));
 
         if (aliveMafia.length === 0) {
             game.phase = 'GAME_OVER';
-            this.io.to(game.roomId).emit('gameOver', { winner: 'Town' });
+            this.io.to(game.roomId).emit('gameOver', { winner: 'Town', mafiaPlayers, allRoles });
             return true;
         } else if (aliveMafia.length >= alivePlayers.length - aliveMafia.length) {
             game.phase = 'GAME_OVER';
-            this.io.to(game.roomId).emit('gameOver', { winner: 'Mafia' });
+            this.io.to(game.roomId).emit('gameOver', { winner: 'Mafia', mafiaPlayers, allRoles });
             return true;
         }
         return false;
