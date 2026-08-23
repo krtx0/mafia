@@ -31,13 +31,11 @@ class GameManager {
 
         this.games.set(room.roomId, game);
 
-        // Send individual role to each player socket privately
+        // Send individual role to each player socket privately in both gameStarted and roleAssigned
         room.players.forEach(p => {
             this.io.to(p.socketId).emit('roleAssigned', { role: p.role });
+            this.io.to(p.socketId).emit('gameStarted', { roomId: room.roomId, role: p.role });
         });
-
-        // Notify room that game started
-        this.io.to(room.roomId).emit('gameStarted');
     }
 
     getGame(roomId) {

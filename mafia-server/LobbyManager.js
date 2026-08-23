@@ -236,11 +236,12 @@ class LobbyManager {
                     roomId: room.roomId,
                     hostName: hostPlayer ? hostPlayer.nickname : 'Host',
                     playerCount: room.players.length,
-                    maxPlayers: room.maxPlayers
+                    maxPlayers: room.maxPlayers,
+                    createdAt: room.createdAt || 0
                 });
             }
         });
-        return publicRooms;
+        return publicRooms.reverse();
     }
 }
 

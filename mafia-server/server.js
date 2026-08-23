@@ -147,18 +147,26 @@ io.on('connection', (socket) => {
         const roomId = data.roomId ? data.roomId.toUpperCase() : '';
         const room = lobbyManager.getRoom(roomId);
 
-        if (room && room.hostSocketId === socket.id && room.players.length >= 1) {
-            // Reset player states for new game/round
-            room.players.forEach(p => {
-                p.isAlive = true;
-                p.isReady = true;
-                p.role = null;
-            });
-            gameManager.initGame(room);
-            io.emit('publicRoomsUpdated', lobbyManager.getPublicRooms());
-            console.log(`Game / Next Round started in room ${roomId}`);
-        } else {
-            socket.emit('error', 'Cannot start game. No players in room.');
+        if (room && room.hostSocketId === socket.id) {
+            const unready = room.players.filter(p => !p.isHost && !p.isReady);
+            if (unready.length > 0) {
+                const names = unready.map(p => p.nickname).join(', ');
+                socket.emit('error', `Cannot start game. Waiting for ${names} to tap READY!`);
+                return;
+            }
+
+            if (room.players.length >= 1) {
+                // Reset player states for new game/round
+                room.players.forEach(p => {
+                    p.isAlive = true;
+                    p.isReady = true;
+                });
+                gameManager.initGame(room);
+                io.emit('publicRoomsUpdated', lobbyManager.getPublicRooms());
+                console.log(`Game / Next Round started in room ${roomId}`);
+            } else {
+                socket.emit('error', 'Cannot start game. No players in room.');
+            }
         }
     };
 

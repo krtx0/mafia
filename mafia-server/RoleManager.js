@@ -58,7 +58,9 @@ class RoleManager {
         }
 
         players.forEach((player, index) => {
-            player.previousRole = player.role || player.previousRole;
+            if (player.role) {
+                player.previousRole = player.role;
+            }
             player.role = bestRoles[index];
             player.isAlive = true;
             roleAssignments.set(player.socketId, bestRoles[index]);
