@@ -72,6 +72,12 @@ class GameManager {
         // 4. Reassign roles safely using anti-consecutive algorithm
         RoleManager.assignRolesToPlayers(game.players);
 
+        // Server-authoritative role logging for verification
+        console.log(`[MAFIA SERVER] NEW ROUND room=${game.roomId}`);
+        game.players.forEach(p => {
+            console.log(`player=${p.nickname} socket=${p.socketId} role=${p.role}`);
+        });
+
         // Sync role back to room.players for consistency
         game.players.forEach(gp => {
             const rp = room.players.find(p => p.nickname === gp.nickname);
@@ -95,7 +101,15 @@ class GameManager {
         this.timerManager.startPhaseTimer(game.roomId, 30, () => {
             const gameNow = this.getGame(game.roomId);
             if (gameNow && gameNow.phase === 'ROLE_REVEAL') {
-                console.log(`[MAFIA SERVER] ROUND ${gameNow.round} | 30s ROLE_REVEAL Auto-Start Failsafe Triggered. Starting Night.`);
+                const activePlayersNow = gameNow.players.filter(p => !p.isDisconnected);
+                const confirmedList = activePlayersNow.filter(p => gameNow.confirmedRoles.has(p.nickname) || gameNow.confirmedRoles.has(p.socketId)).map(p => p.nickname);
+                const unconfirmedList = activePlayersNow.filter(p => !gameNow.confirmedRoles.has(p.nickname) && !gameNow.confirmedRoles.has(p.socketId)).map(p => p.nickname);
+
+                console.log(`[MAFIA SERVER] ROLE_REVEAL timeout`);
+                console.log(`room=${gameNow.roomId} round=${gameNow.round}`);
+                console.log(`confirmed=[${confirmedList.join(', ')}]`);
+                console.log(`waiting=[${unconfirmedList.join(', ')}]`);
+
                 this.startNightPhase(gameNow);
             }
         });
@@ -216,29 +230,26 @@ class GameManager {
     }
 
     startDoctorTurn(game) {
-        game.phase = 'DOCTOR_TURN';
         const alivePlayers = game.players.filter(p => p.isAlive);
         const doctorPlayer = alivePlayers.find(p => p.role === 'Doctor');
+
+        if (!doctorPlayer) {
+            console.log(`[MAFIA SERVER] ROUND ${game.round} | DOCTOR_TURN skipped (Doctor dead or not present)`);
+            this.startDetectiveTurn(game);
+            return;
+        }
+
+        game.phase = 'DOCTOR_TURN';
         const validTargets = alivePlayers.map(p => p.nickname);
 
         console.log(`[MAFIA SERVER] ROUND ${game.round} | DOCTOR_TURN | Room ${game.roomId}`);
         this.io.to(game.roomId).emit('doctorTurn', { validTargets });
 
-        if (!doctorPlayer) {
-            // Anti-meta bluff timing for dead/absent Doctor (5 to 8 sec delay)
-            const bluffDelay = 5 + Math.floor(Math.random() * 4);
-            this.timerManager.startPhaseTimer(game.roomId, bluffDelay, () => {
-                if (game.phase === 'DOCTOR_TURN') {
-                    this.startDetectiveTurn(game);
-                }
-            });
-        } else {
-            this.timerManager.startPhaseTimer(game.roomId, 30, () => {
-                if (game.phase === 'DOCTOR_TURN') {
-                    this.startDetectiveTurn(game);
-                }
-            });
-        }
+        this.timerManager.startPhaseTimer(game.roomId, 30, () => {
+            if (game.phase === 'DOCTOR_TURN') {
+                this.startDetectiveTurn(game);
+            }
+        });
     }
 
     handleDoctorChoice(roomId, socketId, targetNickname) {
@@ -248,9 +259,8 @@ class GameManager {
         game.doctorChoice = targetNickname;
         this.timerManager.cancelPhaseTimer(game.roomId);
 
-        // Obscured 4-6 second delay to prevent timing leaks about role presence
-        const actionDelay = 4 + Math.floor(Math.random() * 3);
-        this.timerManager.startPhaseTimer(game.roomId, actionDelay, () => {
+        // 2-second action transition delay after choice submitted
+        this.timerManager.startPhaseTimer(game.roomId, 2, () => {
             if (game.phase === 'DOCTOR_TURN') {
                 this.startDetectiveTurn(game);
             }
@@ -258,29 +268,26 @@ class GameManager {
     }
 
     startDetectiveTurn(game) {
-        game.phase = 'DETECTIVE_TURN';
         const alivePlayers = game.players.filter(p => p.isAlive);
         const detectivePlayer = alivePlayers.find(p => p.role === 'Detective');
+
+        if (!detectivePlayer) {
+            console.log(`[MAFIA SERVER] ROUND ${game.round} | DETECTIVE_TURN skipped (Detective dead or not present)`);
+            this.startDayPhase(game);
+            return;
+        }
+
+        game.phase = 'DETECTIVE_TURN';
         const validTargets = alivePlayers.filter(p => p.role !== 'Detective').map(p => p.nickname);
 
         console.log(`[MAFIA SERVER] ROUND ${game.round} | DETECTIVE_TURN | Room ${game.roomId}`);
         this.io.to(game.roomId).emit('detectiveTurn', { validTargets });
 
-        if (!detectivePlayer) {
-            // Anti-meta bluff timing for dead/absent Detective (5 to 8 sec delay)
-            const bluffDelay = 5 + Math.floor(Math.random() * 4);
-            this.timerManager.startPhaseTimer(game.roomId, bluffDelay, () => {
-                if (game.phase === 'DETECTIVE_TURN') {
-                    this.startDayPhase(game);
-                }
-            });
-        } else {
-            this.timerManager.startPhaseTimer(game.roomId, 30, () => {
-                if (game.phase === 'DETECTIVE_TURN') {
-                    this.startDayPhase(game);
-                }
-            });
-        }
+        this.timerManager.startPhaseTimer(game.roomId, 30, () => {
+            if (game.phase === 'DETECTIVE_TURN') {
+                this.startDayPhase(game);
+            }
+        });
     }
 
     handleDetectiveChoice(roomId, socketId, targetNickname) {
@@ -300,9 +307,8 @@ class GameManager {
 
         this.timerManager.cancelPhaseTimer(game.roomId);
 
-        // Obscured 4-6 second delay for Detective result card before Day phase
-        const actionDelay = 4 + Math.floor(Math.random() * 3);
-        this.timerManager.startPhaseTimer(game.roomId, actionDelay, () => {
+        // 2-second action transition delay after choice submitted
+        this.timerManager.startPhaseTimer(game.roomId, 2, () => {
             if (game.phase === 'DETECTIVE_TURN') {
                 this.startDayPhase(game);
             }
@@ -514,8 +520,11 @@ class GameManager {
                 isSaved: game.isSaved
             });
 
-            this.io.to(socketId).emit('roleAssigned', { role: player.role });
-            this.io.to(socketId).emit('gameStarted', { roomId: game.roomId, role: player.role });
+            // Only emit roleAssigned & gameStarted if the game is currently in ROLE_REVEAL phase
+            if (game.phase === 'ROLE_REVEAL') {
+                this.io.to(socketId).emit('roleAssigned', { role: player.role });
+                this.io.to(socketId).emit('gameStarted', { roomId: game.roomId, role: player.role });
+            }
         }
     }
 }
