@@ -197,8 +197,8 @@ class GameManager {
         const livingMafia = game.players.filter(p => p.isAlive && p.role === 'Mafia');
         if (game.mafiaVotes.size >= livingMafia.length) {
             this.timerManager.cancelPhaseTimer(game.roomId);
-            // Standard 2-second action transition delay
-            this.timerManager.startPhaseTimer(game.roomId, 2, () => {
+            // 3-second action transition delay to guarantee audio completion
+            this.timerManager.startPhaseTimer(game.roomId, 3, () => {
                 if (game.phase === 'MAFIA_TURN') {
                     this.resolveMafiaTurn(game);
                 }
@@ -259,8 +259,8 @@ class GameManager {
         game.doctorChoice = targetNickname;
         this.timerManager.cancelPhaseTimer(game.roomId);
 
-        // 2-second action transition delay after choice submitted
-        this.timerManager.startPhaseTimer(game.roomId, 2, () => {
+        // 3-second action transition delay to guarantee audio completion
+        this.timerManager.startPhaseTimer(game.roomId, 3, () => {
             if (game.phase === 'DOCTOR_TURN') {
                 this.startDetectiveTurn(game);
             }
@@ -307,8 +307,8 @@ class GameManager {
 
         this.timerManager.cancelPhaseTimer(game.roomId);
 
-        // 2-second action transition delay after choice submitted
-        this.timerManager.startPhaseTimer(game.roomId, 2, () => {
+        // 3-second action transition delay to guarantee audio completion
+        this.timerManager.startPhaseTimer(game.roomId, 3, () => {
             if (game.phase === 'DETECTIVE_TURN') {
                 this.startDayPhase(game);
             }
@@ -391,8 +391,8 @@ class GameManager {
         const aliveCount = game.players.filter(p => p.isAlive).length;
         if (game.dayVotes.size >= aliveCount) {
             this.timerManager.cancelPhaseTimer(game.roomId);
-            // 2-second transition after all votes submitted
-            this.timerManager.startPhaseTimer(game.roomId, 2, () => {
+            // 3-second transition after all votes submitted
+            this.timerManager.startPhaseTimer(game.roomId, 3, () => {
                 if (game.phase === 'VOTING') {
                     this.resolveVotingPhase(game);
                 }
