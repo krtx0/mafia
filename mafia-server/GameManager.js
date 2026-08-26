@@ -22,84 +22,66 @@ class GameManager {
         }
     }
 
-    resetForNextRound(game) {
-        console.log(`[MAFIA SERVER] Executing resetForNextRound for room ${game.roomId} (Round ${game.round} -> ${game.round + 1})`);
-
-        // 1. Cancel all active timers for this room
-        this.timerManager.cancelPhaseTimer(game.roomId);
-
-        // 2. Increment round & reset phase
-        game.round += 1;
-        game.phase = 'ROLE_REVEAL';
-
-        // 3. Reset all phase maps & variables in-place
-        game.confirmedRoles = new Set();
-        game.mafiaVotes = new Map();
-        game.dayVotes = new Map();
-        game.doctorChoice = '';
-        game.detectiveChoice = '';
-        game.mafiaTarget = '';
-        game.killedPlayer = '';
-        game.votedPlayer = '';
-        game.isSaved = false;
-
-        // 4. Restore active connected players
-        const activeMap = new Map();
-        game.players.forEach(p => {
-            if (!p.isDisconnected) {
-                p.isAlive = true;
-                p.isReady = true;
-                activeMap.set(p.nickname, p);
-            }
-        });
-        game.players = Array.from(activeMap.values());
-    }
-
     initGame(room) {
         if (!room || !room.roomId) return;
         const roomIdUpper = room.roomId.toUpperCase();
         room.status = 'IN_GAME';
 
-        let game = this.getGame(roomIdUpper);
+        // 1. Tear down any old game instance and its timers completely
+        this.removeGame(roomIdUpper);
 
-        if (game) {
-            // Server-authoritative Next Round reset: keep existing Game object instance alive!
-            this.resetForNextRound(game);
-        } else {
-            // First Round creation
-            const activeMap = new Map();
-            room.players.forEach(p => {
-                if (!p.isDisconnected) {
-                    p.isAlive = true;
-                    p.isReady = true;
-                    activeMap.set(p.nickname, p);
-                }
-            });
+        // 2. Prepare fresh active connected player list from room.players (LobbyManager source of truth)
+        const activePlayers = [];
+        room.players.forEach(p => {
+            if (!p.isDisconnected) {
+                p.isAlive = true;
+                p.isReady = true;
+                activePlayers.push({
+                    socketId: p.socketId,
+                    nickname: p.nickname,
+                    isHost: p.isHost,
+                    isReady: true,
+                    isAlive: true,
+                    isDisconnected: false,
+                    role: null,
+                    previousRole: p.role || p.previousRole || null
+                });
+            }
+        });
 
-            game = {
-                roomId: roomIdUpper,
-                players: Array.from(activeMap.values()),
-                round: 1,
-                phase: 'ROLE_REVEAL',
-                confirmedRoles: new Set(),
-                mafiaVotes: new Map(),
-                dayVotes: new Map(),
-                doctorChoice: '',
-                detectiveChoice: '',
-                mafiaTarget: '',
-                killedPlayer: '',
-                votedPlayer: '',
-                isSaved: false
-            };
+        // 3. Create a brand-new GameObject for fresh game lifecycle
+        const game = {
+            roomId: roomIdUpper,
+            players: activePlayers,
+            round: 1,
+            phase: 'ROLE_REVEAL',
+            confirmedRoles: new Set(),
+            mafiaVotes: new Map(),
+            dayVotes: new Map(),
+            doctorChoice: '',
+            detectiveChoice: '',
+            mafiaTarget: '',
+            killedPlayer: '',
+            votedPlayer: '',
+            isSaved: false
+        };
 
-            this.games.set(roomIdUpper, game);
-            console.log(`[MAFIA SERVER] ROUND 1 Game Object created for room ${roomIdUpper}`);
-        }
+        this.games.set(roomIdUpper, game);
+        console.log(`[MAFIA SERVER] Brand-New Game Object created for room ${roomIdUpper} | Active players: ${game.players.length}`);
 
-        // Reassign roles safely using anti-consecutive algorithm
+        // 4. Reassign roles safely using anti-consecutive algorithm
         RoleManager.assignRolesToPlayers(game.players);
 
-        // Emit roleAssigned and gameStarted ONLY to active connected sockets
+        // Sync role back to room.players for consistency
+        game.players.forEach(gp => {
+            const rp = room.players.find(p => p.nickname === gp.nickname);
+            if (rp) {
+                rp.role = gp.role;
+                rp.previousRole = gp.previousRole;
+            }
+        });
+
+        // 5. Emit roleAssigned and gameStarted ONLY to active connected sockets
         game.players.forEach(p => {
             if (!p.isDisconnected && p.socketId) {
                 this.io.to(p.socketId).emit('roleAssigned', { role: p.role });
@@ -109,7 +91,7 @@ class GameManager {
 
         console.log(`[MAFIA SERVER] ROUND ${game.round} | ROLE_REVEAL initialized for room ${game.roomId} | Active players: ${game.players.length}`);
 
-        // Brand-new 30-second Auto-Start Failsafe for ROLE_REVEAL phase
+        // 6. 30-second Auto-Start Failsafe for ROLE_REVEAL phase
         this.timerManager.startPhaseTimer(game.roomId, 30, () => {
             const gameNow = this.getGame(game.roomId);
             if (gameNow && gameNow.phase === 'ROLE_REVEAL') {
@@ -131,19 +113,20 @@ class GameManager {
             return;
         }
 
-        // Verify socket belongs to an active player in this room
-        const player = game.players.find(p => p.socketId === socketId && !p.isDisconnected);
+        // Verify socket belongs to an active player in this room (check by socketId or nickname)
+        const player = game.players.find(p => (p.socketId === socketId || p.nickname === socketId) && !p.isDisconnected);
         if (!player) {
             console.log(`[MAFIA SERVER] confirmRole ignored: socket ${socketId} not in active player list for room ${game.roomId}`);
             return;
         }
 
-        game.confirmedRoles.add(socketId);
+        // Track confirmed roles by player nickname (immune to socket ID changes)
+        game.confirmedRoles.add(player.nickname);
 
         const activePlayers = game.players.filter(p => !p.isDisconnected);
         let confirmedCount = 0;
         activePlayers.forEach(p => {
-            if (game.confirmedRoles.has(p.socketId)) confirmedCount++;
+            if (game.confirmedRoles.has(p.nickname) || game.confirmedRoles.has(p.socketId)) confirmedCount++;
         });
 
         console.log(`[MAFIA SERVER] ROUND ${game.round} | ROLE_REVEAL | ${player.nickname} confirmed (${confirmedCount}/${activePlayers.length} active) | socketId: ${socketId}`);
